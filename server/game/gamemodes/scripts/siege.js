@@ -285,11 +285,24 @@ class Siege {
         }
 
         if (!Config.use_limited_waves) {
-            //spawn fodder enemies
-            for (let i = 0; i < this.waveId / 5; i++) {
-                this.spawnEnemyWrapper(ran.choose(global.gameManager.room.spawnable["bossSpawnTile"]).randomInside(), ran.choose(this.sentinelChoices));
+            const currentWave = waveId + 1;
+
+            // Sentries are the lighter support units and should appear from the start.
+            if (currentWave <= 9) {
+                for (let i = 0; i < Math.max(1, Math.floor(currentWave / 2)); i++) {
+                    this.spawnEnemyWrapper(ran.choose(global.gameManager.room.spawnable["bossSpawnTile"]).randomInside(), ran.choose(this.bigFodderChoices));
+                }
             }
-            for (let i = 0; i < this.waveId / 2; i++) {
+
+            // Sentinels are the heavier mini-bosses and should only appear later.
+            if (currentWave >= 10) {
+                for (let i = 0; i < Math.max(1, Math.floor((currentWave - 9) / 2)); i++) {
+                    this.spawnEnemyWrapper(ran.choose(global.gameManager.room.spawnable["bossSpawnTile"]).randomInside(), ran.choose(this.sentinelChoices));
+                }
+            }
+
+            // Small fodder remains as lighter support throughout the run.
+            for (let i = 0; i < Math.max(0, Math.floor(currentWave / 2) - 1); i++) {
                 this.spawnEnemyWrapper(ran.choose(global.gameManager.room.spawnable["bossSpawnTile"]).randomInside(), ran.choose(this.smallFodderChoices));
             }
         }

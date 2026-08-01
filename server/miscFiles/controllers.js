@@ -117,6 +117,73 @@ class io_siegeAI extends IO {
         }
     }
 }
+class io_guardSanctuaryBarrier extends IO {
+    constructor(body, opts = {}) {
+        super(body);
+        this.acceptsFromTop = true;
+        this.guardRadius = opts.radius ?? 210;
+        this.barrierRadius = opts.barrierRadius ?? 80;
+        this.threatPriority = ["boss", "sentinel", "sentry"];
+        this.idleGoal = null;
+    }
+    findThreat() {
+        let best = null;
+        let bestWeight = Number.NEGATIVE_INFINITY;
+        for (const entity of targetableEntities.values()) {
+            if (!entity || entity.team === this.body.team || entity.team === TEAM_ROOM) continue;
+            if (entity.health.amount <= 0 || entity.isArenaCloser) continue;
+            const isBoss = !!entity.isBoss || entity.type === "boss" || entity.type === "miniboss";
+            const isSentinel = !!entity.isSentinel || entity.type === "sentinelMinigun" || entity.type === "sentinelLauncher" || entity.type === "sentinelCrossbow";
+            const isSentry = !!entity.isSentry || entity.type === "sentryGun" || entity.type === "sentrySwarm" || entity.type === "sentryTrap";
+            if (!isBoss && !isSentinel && !isSentry) continue;
+            const distSq = (entity.x - this.body.x) ** 2 + (entity.y - this.body.y) ** 2;
+            if (distSq > this.guardRadius ** 2) continue;
+            let weight = 0;
+            if (isBoss) weight = 3;
+            else if (isSentinel) weight = 2;
+            else if (isSentry) weight = 1;
+            if (weight > bestWeight) {
+                bestWeight = weight;
+                best = entity;
+            }
+        }
+        return best;
+    }
+    think() {
+        const threat = this.findThreat();
+        if (!threat) {
+            if (!this.idleGoal) {
+                this.idleGoal = {
+                    x: this.body.x + ran.randomRange(-60, 60),
+                    y: this.body.y + ran.randomRange(-60, 60),
+                };
+            }
+            return {
+                goal: this.idleGoal,
+                fire: false,
+                main: false,
+                alt: false,
+            };
+        }
+        const dx = threat.x - this.body.x;
+        const dy = threat.y - this.body.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const target = {
+            x: dx,
+            y: dy,
+        };
+        const isNearBarrier = dist <= this.barrierRadius;
+        return {
+            goal: isNearBarrier
+                ? { x: threat.x, y: threat.y }
+                : { x: threat.x, y: threat.y },
+            target,
+            fire: true,
+            main: true,
+            alt: false,
+        };
+    }
+}
 class io_doNothing extends IO {
     constructor(body) {
         super(body)

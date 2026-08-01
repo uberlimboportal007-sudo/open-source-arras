@@ -65,6 +65,24 @@ tileClass.sbase1 = new Tile({
     },
 })
 
+tileClass.sanctuaryGuardZone = new Tile({
+    COLOR: "cyan",
+    NAME: "sanctuaryGuardZone",
+    TICK: (tile, room) => {
+        // This region marks the protected sanctuary zone for guard bots.
+        // It does not stop bots by itself; it is used by custom defense AI.
+    }
+})
+
+tileClass.redBarrierGuard = new Tile({
+    COLOR: "red",
+    NAME: "redBarrierGuard",
+    TICK: (tile, room) => {
+        // This region acts as the front-use defensive line near the red barrier.
+        // It is meant to trigger the guard logic before the threat reaches the sanctuary.
+    }
+})
+
 tileClass.stopAI = new Tile({
     COLOR: "white",
     NAME: "stopAI",
