@@ -1,4 +1,5 @@
 const { Siege } = require("./gamemodes/scripts/siege.js");
+const { SiegeTier } = require("./gamemodes/scripts/siege_tier.js");
 const { Assault } = require("./gamemodes/scripts/assault.js");
 const { Tag } = require("./gamemodes/scripts/tag.js");
 const { Domination } = require("./gamemodes/scripts/dominator.js");
@@ -12,7 +13,9 @@ const { GroupHandler } = require("./gamemodes/scripts/groups.js");
 
 class gamemodeManager {
     constructor() {
-        this.gameSiege = new Siege(global.gameManager);
+        this.gameSiege = (Config.wave_system === "tier")
+            ? new SiegeTier(global.gameManager)
+            : new Siege(global.gameManager);
         this.gameAssault = new Assault(global.gameManager);
         this.gameTag = new Tag(global.gameManager);
         this.gameDomination = new Domination(global.gameManager);
