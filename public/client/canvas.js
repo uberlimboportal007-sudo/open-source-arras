@@ -3,6 +3,7 @@ import { util } from "./util.js";
 import { config } from "./config.js";
 import * as socketStuff from "./socketinit.js";
 import { AdvancedRecorder } from "./recorder.js";
+import { Pixi2DContext } from "./pixi2d.js";
 let { gui } = socketStuff;
 
 class Canvas {
@@ -24,13 +25,44 @@ class Canvas {
             this[id].value = "";
         }
 
+        // --- References to the 2D layer canvases (background / gameplay / gui). ---
+        // These keep working as 2D draw targets for app.js / gameDraw.js. In WebGL
+        // mode they are uploaded as GPU textures and composited by PixiJS.
         this.cv = document.getElementById('gameCanvas');
         this.cvb = document.getElementById('gameCanvas-background');
         this.cvg = document.getElementById('gameCanvas-gameplay');
         this.cvu = document.getElementById('gameCanvas-gui');
+
+        // Pre-size the 2D layers so the PixiJS textures are created at the right size.
+        this.cvb.width = this.cvg.width = this.cvu.width = innerWidth;
+        this.cvb.height = this.cvg.height = this.cvu.height = innerHeight;
+
+        // Initialize the high-performance WebGL renderer (PixiJS v7 + 2D fallback).
+        this._initRenderer();
+
+        // Unified resize: keeps the WebGL stage and the 2D layer canvases in sync.
         this.cv.resize = (width, height) => {
-            this.cv.width = this.cvb.width = this.cvg.width = this.cvu.width = this.width = width;
-            this.cv.height = this.cvb.height = this.cvg.height = this.cvu.height = this.height = height;
+            this.width = width;
+            this.height = height;
+            // The 2D layers are always kept in sync (fallback + capture paths).
+            this.cvb.width = this.cvg.width = this.cvu.width = width;
+            this.cvb.height = this.cvg.height = this.cvu.height = height;
+            if (this.webgl && this.app) {
+                this.app.renderer.resize(width, height);
+                for (const sprite of [this._bgSprite, this._gpSprite, this._guiSprite, this._glSprite]) {
+                    if (!sprite) continue;
+                    sprite.width = width;
+                    sprite.height = height;
+                    // Keep the GPU texture dimensions in sync with the (resized) 2D canvas.
+                    const bt = sprite.texture && sprite.texture.baseTexture;
+                    if (bt && typeof bt.setSize === 'function' && (bt.width !== width || bt.height !== height)) {
+                        bt.setSize(width, height);
+                    }
+                }
+            } else {
+                this.cv.width = width;
+                this.cv.height = height;
+            }
         };
         this.cv.resize(innerWidth, innerHeight);
         this.reverseDirection = false;
@@ -46,6 +78,123 @@ class Canvas {
         }
         global.canvas = this;
     }
+
+    /**
+     * Boots the graphics engine.
+     *
+     * Primary path: a PIXI.Application (PixiJS v7, WebGL) is created and the
+     * three 2D layer canvases are mounted as GPU textures inside a layered
+     * scene graph (background -> gameplay -> gui). This moves final composition
+     * onto the GPU — hardware antialiasing, batched blending and DPI-aware
+     * scaling — which is dramatically cheaper than the browser compositing four
+     * separate DOM canvases every frame. Ideal for the massive Ultimate Siege
+     * scenes this mod targets.
+     *
+     * Fallback path: if PixiJS cannot be loaded (e.g. the CDN is unreachable)
+     * or WebGL is unavailable, we keep the original stacked-2D-canvas behaviour
+     * so the game always runs.
+     */
+    _initRenderer() {
+        // Engine state (read by resize / renderFrame / capture helpers).
+        this.webgl = false;
+        this.app = null;
+        this.view = null;
+        this.backgroundLayer = null;
+        this.gameplayLayer = null;
+        this.guiLayer = null;
+        this.gameplayGfx = null;      // batched entity renderer (PIXI.Graphics)
+        this.pixiCtx = null;          // Canvas2D-compatible bridge into gameplayGfx
+        this._bgSprite = this._gpSprite = this._guiSprite = this._glSprite = null;
+
+        const PIXI = globalThis.PIXI;
+        if (!PIXI || typeof PIXI.Application !== 'function') {
+            console.warn('[Canvas] PixiJS v7 not found — falling back to 2D canvas.');
+            return;
+        }
+
+        try {
+            const lowRes = config.graphical.lowResolution;
+
+            // Reuse #gameCanvas as the WebGL surface so input events stay bound
+            // to the same element. antialias gives smooth edges essentially for
+            // free on the GPU; resolution is left at 1 because the 2D layers
+            // already bake in devicePixelRatio.
+            this.app = new PIXI.Application({
+                view: this.cv,
+                width: innerWidth,
+                height: innerHeight,
+                backgroundColor: 0x000000,
+                backgroundAlpha: 0,
+                antialias: !lowRes,
+                resolution: 1,
+                autoDensity: false,
+                powerPreference: 'high-performance',
+                premultipliedAlpha: true,
+                clearBeforeRender: true,
+                preserveDrawingBuffer: true, // needed for screenshots / recordings
+                autoStart: false,            // rendering is driven from animloop()
+            });
+
+            // Layered, sortable scene graph.
+            this.backgroundLayer = new PIXI.Container();
+            this.gameplayLayer = new PIXI.Container();
+            this.guiLayer = new PIXI.Container();
+            this.app.stage.addChild(this.backgroundLayer, this.gameplayLayer, this.guiLayer);
+
+            // Batched entity renderer: every tank / bullet / polygon is drawn into a
+            // single PIXI.Graphics so thousands of entities batch into one GPU draw
+            // call instead of thousands of separate Canvas2D path tessellations.
+            this.gameplayGfx = new PIXI.Graphics();
+            this.gameplayLayer.addChild(this.gameplayGfx); // behind health bars / names
+            this.pixiCtx = new Pixi2DContext(this.gameplayGfx);
+
+            // Mount the 2D layers as GPU textures (background / health bars+names / gui).
+            this._bgSprite = new PIXI.Sprite(PIXI.Texture.from(this.cvb));
+            this._gpSprite = new PIXI.Sprite(PIXI.Texture.from(this.cvg));
+            this._guiSprite = new PIXI.Sprite(PIXI.Texture.from(this.cvu));
+            this.backgroundLayer.addChild(this._bgSprite);
+            this.gameplayLayer.addChild(this._gpSprite);
+            this.guiLayer.addChild(this._guiSprite);
+
+            // Optional WebGL2 overlay canvas (global.glCanvas), if the server
+            // ever pushes FX through it — drawn between gameplay and gui.
+            if (global.glCanvas) {
+                this._glSprite = new PIXI.Sprite(PIXI.Texture.from(global.glCanvas));
+                this.gameplayLayer.addChildAt(this._glSprite, 1);
+            }
+
+            // Hide the raw 2D layer canvases; PixiJS now owns the visible output.
+            for (const layer of [this.cvb, this.cvg, this.cvu]) {
+                if (layer) layer.style.display = 'none';
+            }
+
+            this.webgl = true;
+            this.view = this.app.view;
+            console.log('[Canvas] PixiJS v7 WebGL renderer online (high-performance mode).');
+        } catch (err) {
+            console.error('[Canvas] WebGL init failed, falling back to 2D canvas:', err);
+            this.webgl = false;
+            this.app = null;
+            for (const layer of [this.cvb, this.cvg, this.cvu]) {
+                if (layer) layer.style.display = '';
+            }
+        }
+    }
+
+    /**
+     * Composite one frame. Called from app.js (animloop) after the 2D layers
+     * have been drawn. Re-uploads the 2D canvases to the GPU and renders the
+     * PixiJS stage. No-op when running the 2D fallback.
+     */
+    renderFrame() {
+        if (!this.webgl || !this.app) return;
+        this._bgSprite.texture.update();
+        this._gpSprite.texture.update();
+        this._guiSprite.texture.update();
+        if (this._glSprite) this._glSprite.texture.update();
+        this.app.renderer.render(this.app.stage);
+    }
+
     init() {
         global.mobile && optMobile.value == "mobile" || optMobile.value == "mobileWithBigJoysticks" ? ( // Mobile
             this.mobilecv = this.cv,

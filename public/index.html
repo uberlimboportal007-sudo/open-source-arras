@@ -15,6 +15,10 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/img/round.png">
     <meta name="msapplication-TileColor" content="#8abc3f">
     <meta name="theme-color" content="#8abc3f">
+    <!-- PixiJS v7 (WebGL renderer). Loaded with `defer` so window.PIXI is ready
+         before the ES modules run. If this fails to load (e.g. offline), canvas.js
+         automatically falls back to the plain 2D canvas. -->
+    <script defer src="https://cdn.jsdelivr.net/npm/pixi.js@7.4.2/dist/pixi.min.js"></script>
 </head>
 <body oncontextmenu="return false" id="mainBody">
     <div id="gameAreaWrapper" style="display: none;">
