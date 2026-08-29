@@ -2522,6 +2522,11 @@ import * as socketStuff from "./socketinit.js";
             ctx[1].drawImage(ctx[0].canvas, 0, 0, global.screenWidth, global.screenHeight);
             if (global.glCanvas) ctx[1].drawImage(global.glCanvas, 0, 0, global.screenWidth, global.screenHeight);
         } else if (document.getElementById("gameCanvas-background").style.display === "none") document.getElementById("gameCanvas-background").style.display = "block";
+        // Use the batched WebGL entity renderer (PixiJS) when available. The
+        // blackout mode relies on per-pixel composite ops (destination-in/out) that
+        // only work on the 2D canvas, so it keeps using the classic context.
+        const entityCtx = (global.canvas.pixiCtx && !global.advanced.blackout.active) ? global.canvas.pixiCtx : false;
+        if (global.canvas.pixiCtx) global.canvas.pixiCtx.beginFrame();
         // Draw things
         for (let instance of global.entities) {
             if (!instance.render.draws) {
@@ -2577,7 +2582,7 @@ import * as socketStuff from "./socketinit.js";
             y += global.screenHeight / 2;
             let alpha = instance.id === gui.playerid ? 1 : instance.alpha;
             alpha = handleScreenDistance(alpha, instance, false);
-            drawEntity(baseColor, x, y, instance, ratio, instance.alpha * alpha, 1, 1, instance.render.f, false, false, false, instance.render, isize);
+            drawEntity(baseColor, x, y, instance, ratio, instance.alpha * alpha, 1, 1, instance.render.f, false, entityCtx, false, instance.render, isize);
         }
         for (let instance of global.entities) {
             let alpha = instance.id === gui.playerid ? 1 : instance.alpha;
@@ -5238,6 +5243,9 @@ import * as socketStuff from "./socketinit.js";
             if (global.GUIStatus.renderIngameOptions) drawOptionsMenu(tick, 20, util.getScreenRatio());
             if (global.GUIStatus.fullHDMode) ctx[2].translate(-0.5, -0.5);
 
+            // Composite the frame via the WebGL engine (PixiJS) if enabled.
+            global.canvas.renderFrame?.();
+
             //oh no we need to throw an error!
         } catch (e) {
 
@@ -5246,6 +5254,7 @@ import * as socketStuff from "./socketinit.js";
             if (global.GUIStatus.fullHDMode) ctx[2].translate(-0.5, -0.5);
 
             //okay, NOW throw the error!
+            global.canvas.renderFrame?.();
             throw e;
         }
         let t = performance.now();
